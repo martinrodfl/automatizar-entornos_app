@@ -19,7 +19,7 @@ from PySide6.QtGui import QFont
 
 from config_manager import ConfigManager
 from theme_manager import ThemeManager
-from scanner import ScannerThread
+from scanner import ScannerThread, AppScannerThread
 from hot_reload import HotReloadManager
 from stats_dialog import StatsDialog
 from constants import CACHE_FILE, CACHE_EXPIRACION, FORMATO_FECHA
@@ -45,6 +45,7 @@ class RepositorioApp(QMainWindow):
         self.setStyleSheet(ThemeManager.get_stylesheet(settings.get("theme", "oscuro")))
         
         self.todos_repos = []
+        self.todas_apps = []
         
         # Configurar hot reload
         self.hot_reload_manager.setup(settings)
@@ -56,7 +57,12 @@ class RepositorioApp(QMainWindow):
         
         # Intentar cargar desde caché
         if not self.cargar_desde_cache():
-            self.escanear_repos()
+            # Escanear según el entorno actual
+            entorno_inicial = self.combo_entorno.currentText()
+            if self.config_manager.is_app_environment(entorno_inicial):
+                self.escanear_apps()
+            else:
+                self.escanear_repos()
     
     def on_hot_reload(self, file_type):
         """Maneja la recarga en caliente de archivos"""
@@ -253,7 +259,7 @@ class RepositorioApp(QMainWindow):
         self.combo_entorno = QComboBox()
         entornos = self.config_manager.get_environments()
         self.combo_entorno.addItems(entornos)
-        self.combo_entorno.currentTextChanged.connect(self.actualizar_display)
+        self.combo_entorno.currentTextChanged.connect(self.cambiar_entorno)
         self.combo_entorno.setMinimumWidth(150)
         
         layout_header.addWidget(label_titulo)
@@ -299,9 +305,9 @@ class RepositorioApp(QMainWindow):
         font_label = QFont()
         font_label.setPointSize(11)
         
-        label_disponibles = QLabel("📦 Repositorios Encontrados")
-        label_disponibles.setFont(font_label)
-        layout_disponibles.addWidget(label_disponibles)
+        self.label_disponibles = QLabel("📦 Repositorios Encontrados")
+        self.label_disponibles.setFont(font_label)
+        layout_disponibles.addWidget(self.label_disponibles)
         
         # Barra de búsqueda
         self.search_bar = QLineEdit()
@@ -309,7 +315,7 @@ class RepositorioApp(QMainWindow):
         self.search_bar.textChanged.connect(self.filtrar_repos)
         layout_disponibles.addWidget(self.search_bar)
         
-        # Tabla de repositorios
+        # Tabla de repositorios/aplicaciones
         self.tabla_disponibles = QTableWidget()
         self.tabla_disponibles.setColumnCount(2)
         self.tabla_disponibles.setHorizontalHeaderLabels(["Repositorio", "Última Modificación"])
@@ -330,9 +336,9 @@ class RepositorioApp(QMainWindow):
         font_label = QFont()
         font_label.setPointSize(11)
         
-        label_entorno_repos = QLabel("✓ Repos del Entorno")
-        label_entorno_repos.setFont(font_label)
-        layout_entorno.addWidget(label_entorno_repos)
+        self.label_entorno_items = QLabel("✓ Repos del Entorno")
+        self.label_entorno_items.setFont(font_label)
+        layout_entorno.addWidget(self.label_entorno_items)
         
         self.lista_entorno = QListWidget()
         layout_entorno.addWidget(self.lista_entorno, 1)
@@ -345,18 +351,26 @@ class RepositorioApp(QMainWindow):
         layout_botones = QHBoxLayout()
         layout_botones.setSpacing(10)
         
-        botones_principales = [
-            ("➕ Agregar al Entorno", self.agregar_repo),
-            ("📁 Abrir en VSCode", self.abrir_repo),
-            ("📂 Abrir TODOS", self.abrir_todos),
-            ("🗑️ Eliminar del Entorno", self.eliminar_repo),
-            ("🔄 Reescanear", self.escanear_repos)
-        ]
+        # Crear botones principales con referencias para actualizar texto
+        self.btn_agregar = QPushButton("➕ Agregar al Entorno")
+        self.btn_agregar.clicked.connect(self.agregar_repo)
+        layout_botones.addWidget(self.btn_agregar)
         
-        for texto, callback in botones_principales:
-            btn = QPushButton(texto)
-            btn.clicked.connect(callback)
-            layout_botones.addWidget(btn)
+        self.btn_abrir = QPushButton("📁 Abrir en VSCode")
+        self.btn_abrir.clicked.connect(self.abrir_repo)
+        layout_botones.addWidget(self.btn_abrir)
+        
+        self.btn_abrir_todos = QPushButton("📂 Abrir TODOS")
+        self.btn_abrir_todos.clicked.connect(self.abrir_todos)
+        layout_botones.addWidget(self.btn_abrir_todos)
+        
+        self.btn_eliminar = QPushButton("🗑️ Eliminar del Entorno")
+        self.btn_eliminar.clicked.connect(self.eliminar_repo)
+        layout_botones.addWidget(self.btn_eliminar)
+        
+        self.btn_reescanear = QPushButton("🔄 Reescanear")
+        self.btn_reescanear.clicked.connect(self.escanear_repos)
+        layout_botones.addWidget(self.btn_reescanear)
         
         layout_principal.addLayout(layout_botones)
         
@@ -385,7 +399,16 @@ class RepositorioApp(QMainWindow):
         layout_principal.addLayout(layout_botones_extra)
     
     def escanear_repos(self):
-        """Inicia el escaneo en un thread separado"""
+        """Inicia el escaneo según el tipo de entorno actual"""
+        entorno = self.combo_entorno.currentText()
+        
+        if self.config_manager.is_app_environment(entorno):
+            self.escanear_apps()
+        else:
+            self._escanear_repos()
+    
+    def _escanear_repos(self):
+        """Inicia el escaneo de repositorios en un thread separado"""
         self.label_estado.setText("⏳ Escaneando repositorios...")
         self.label_estado.setStyleSheet("color: #ff9800; font-weight: bold;")
         self.tabla_disponibles.setRowCount(0)
@@ -423,6 +446,81 @@ class RepositorioApp(QMainWindow):
         
         logger.info(f"Escaneo finalizado: {total} repos, {asignados} asignados a {entorno}")
     
+    def cambiar_entorno(self, entorno):
+        """Maneja el cambio de entorno y actualiza la interfaz"""
+        # Actualizar textos de botones
+        self._actualizar_textos_botones(entorno)
+        
+        if self.config_manager.is_app_environment(entorno):
+            # Cambiar a modo aplicaciones
+            self.label_disponibles.setText("💻 Aplicaciones Encontradas")
+            self.search_bar.setPlaceholderText("🔍 Buscar aplicaciones...")
+            self.label_entorno_items.setText("✓ Apps del Entorno")
+            self.tabla_disponibles.setHorizontalHeaderLabels(["Aplicación", "Última Modificación"])
+            
+            # Escanear apps si no tenemos datos
+            if not self.todas_apps:
+                self.escanear_apps()
+            else:
+                self.actualizar_display()
+        else:
+            # Cambiar a modo repositorios
+            self.label_disponibles.setText("📦 Repositorios Encontrados")
+            self.search_bar.setPlaceholderText("🔍 Buscar repositorios...")
+            self.label_entorno_items.setText("✓ Repos del Entorno")
+            self.tabla_disponibles.setHorizontalHeaderLabels(["Repositorio", "Última Modificación"])
+            
+            # Escanear repos si no tenemos datos
+            if not self.todos_repos:
+                self.escanear_repos()
+            else:
+                self.actualizar_display()
+    
+    def escanear_apps(self):
+        """Inicia el escaneo de aplicaciones en un thread separado"""
+        self.label_estado.setText("⏳ Escaneando aplicaciones...")
+        self.label_estado.setStyleSheet("color: #ff9800; font-weight: bold;")
+        self.tabla_disponibles.setRowCount(0)
+        self.search_bar.clear()
+        
+        self.app_scanner_thread = AppScannerThread()
+        self.app_scanner_thread.finished.connect(self.on_app_scan_finished)
+        self.app_scanner_thread.progress.connect(self.on_scan_progress)
+        self.app_scanner_thread.start()
+    
+    def on_app_scan_finished(self, apps):
+        """Callback cuando termina el escaneo de aplicaciones"""
+        self.todas_apps = apps
+        self.actualizar_display()
+        
+        total = len(apps)
+        entorno = self.combo_entorno.currentText()
+        asignadas = len(self.config_manager.get_env_apps(entorno))
+        
+        self.label_estado.setText(
+            f"✓ Encontradas: {total} aplicaciones | Asignadas a '{entorno}': {asignadas}"
+        )
+        self.label_estado.setStyleSheet("color: #28a745; font-weight: bold;")
+        
+        logger.info(f"Escaneo de apps finalizado: {total} apps, {asignadas} asignadas a {entorno}")
+    
+    def _actualizar_textos_botones(self, entorno):
+        """Actualiza los textos de los botones según el tipo de entorno"""
+        if self.config_manager.is_app_environment(entorno):
+            # Modo aplicaciones
+            self.btn_agregar.setText("➕ Agregar App al Entorno")
+            self.btn_abrir.setText("🚀 Ejecutar Aplicación")
+            self.btn_abrir_todos.setText("🚀 Ejecutar TODAS")
+            self.btn_eliminar.setText("🗑️ Eliminar App del Entorno")
+            self.btn_reescanear.setText("🔄 Reescanear Apps")
+        else:
+            # Modo repositorios
+            self.btn_agregar.setText("➕ Agregar al Entorno") 
+            self.btn_abrir.setText("📁 Abrir en VSCode")
+            self.btn_abrir_todos.setText("📂 Abrir TODOS")
+            self.btn_eliminar.setText("🗑️ Eliminar del Entorno")
+            self.btn_reescanear.setText("🔄 Reescanear")
+    
     def timestamp_a_fecha(self, timestamp):
         """Convierte timestamp a fecha formateada"""
         try:
@@ -447,8 +545,16 @@ class RepositorioApp(QMainWindow):
                 self.tabla_disponibles.setRowHidden(row, not mostrar)
     
     def actualizar_display(self):
-        """Actualiza el display de repos"""
+        """Actualiza el display de repos o apps según el entorno"""
         entorno = self.combo_entorno.currentText()
+        
+        if self.config_manager.is_app_environment(entorno):
+            self._actualizar_display_apps(entorno)
+        else:
+            self._actualizar_display_repos(entorno)
+    
+    def _actualizar_display_repos(self, entorno):
+        """Actualiza el display de repositorios"""
         repos_del_entorno = self.config_manager.get_env_repos(entorno)
         
         # Actualizar tabla
@@ -485,6 +591,59 @@ class RepositorioApp(QMainWindow):
                 f"✓ Total: {total} repos | Asignados a '{entorno}': {asignados}"
             )
     
+    def _actualizar_display_apps(self, entorno):
+        """Actualiza el display de aplicaciones"""
+        apps_del_entorno = self.config_manager.get_env_apps(entorno)
+        
+        # Actualizar tabla
+        self.tabla_disponibles.setRowCount(0)
+        
+        for app, timestamp in self.todas_apps:
+            nombre = os.path.basename(app)
+            # Limpiar nombre para aplicaciones
+            if nombre.endswith('.exe'):
+                nombre = nombre[:-4]
+            elif nombre.endswith('.app'):
+                nombre = nombre[:-4]
+            elif nombre.endswith('.desktop'):
+                nombre = nombre[:-8]
+            
+            fecha = self.timestamp_a_fecha(timestamp)
+            
+            nombre_display = f"✓ {nombre}" if app in apps_del_entorno else f"  {nombre}"
+            
+            row = self.tabla_disponibles.rowCount()
+            self.tabla_disponibles.insertRow(row)
+            
+            item_nombre = QTableWidgetItem(nombre_display)
+            item_fecha = QTableWidgetItem(fecha)
+            
+            self.tabla_disponibles.setItem(row, 0, item_nombre)
+            self.tabla_disponibles.setItem(row, 1, item_fecha)
+        
+        # Actualizar lista del entorno
+        self.lista_entorno.clear()
+        
+        for app in apps_del_entorno:
+            nombre = os.path.basename(app)
+            if nombre.endswith('.exe'):
+                nombre = nombre[:-4]
+            elif nombre.endswith('.app'):
+                nombre = nombre[:-4]
+            elif nombre.endswith('.desktop'):
+                nombre = nombre[:-8]
+            
+            item = QListWidgetItem(nombre)
+            self.lista_entorno.addItem(item)
+        
+        # Actualizar contador en estado
+        if self.todas_apps:
+            total = len(self.todas_apps)
+            asignadas = len(apps_del_entorno)
+            self.label_estado.setText(
+                f"✓ Total: {total} aplicaciones | Asignadas a '{entorno}': {asignadas}"
+            )
+    
     def _obtener_seleccion_tabla(self, tabla, mensaje="Selecciona un elemento"):
         """Helper para obtener la selección de una tabla/lista"""
         fila = tabla.currentRow()
@@ -506,6 +665,15 @@ class RepositorioApp(QMainWindow):
         return True
     
     def agregar_repo(self):
+        """Agrega el item seleccionado al entorno (repo o app)"""
+        entorno = self.combo_entorno.currentText()
+        
+        if self.config_manager.is_app_environment(entorno):
+            self._agregar_app()
+        else:
+            self._agregar_repo()
+    
+    def _agregar_repo(self):
         """Agrega el repo seleccionado al entorno"""
         fila = self._obtener_seleccion_tabla(
             self.tabla_disponibles, 
@@ -530,7 +698,41 @@ class RepositorioApp(QMainWindow):
         else:
             QMessageBox.warning(self, "Advertencia", "Este repositorio ya está en este entorno")
     
+    def _agregar_app(self):
+        """Agrega la app seleccionada al entorno"""
+        fila = self._obtener_seleccion_tabla(
+            self.tabla_disponibles, 
+            "Selecciona una aplicación de la lista"
+        )
+        if fila is None:
+            return
+        
+        entorno = self.combo_entorno.currentText()
+        app_path, _ = self.todas_apps[fila]
+        
+        if not self._validar_ruta_repo(app_path):  # Reutiliza validación
+            return
+        
+        if self.config_manager.add_app_to_env(entorno, app_path):
+            self.actualizar_display()
+            self.config_manager.actualizar_stat("repos_added")  # Misma estadística
+            
+            nombre = os.path.basename(app_path)
+            logger.info(f"Aplicación '{nombre}' agregada a {entorno}")
+            QMessageBox.information(self, "✓ Éxito", f"'{nombre}' agregada a {entorno}")
+        else:
+            QMessageBox.warning(self, "Advertencia", "Esta aplicación ya está en este entorno")
+    
     def abrir_repo(self):
+        """Abre el item seleccionado (repo o app)"""
+        entorno = self.combo_entorno.currentText()
+        
+        if self.config_manager.is_app_environment(entorno):
+            self._abrir_app()
+        else:
+            self._abrir_repo()
+    
+    def _abrir_repo(self):
         """Abre el repo seleccionado en el editor configurado"""
         fila = self._obtener_seleccion_tabla(
             self.lista_entorno,
@@ -576,7 +778,78 @@ class RepositorioApp(QMainWindow):
             logger.error(f"Error abriendo repositorio: {e}", exc_info=True)
             QMessageBox.critical(self, "❌ Error", f"No se pudo abrir:\n{str(e)}")
     
+    def _abrir_app(self):
+        """Abre la aplicación seleccionada"""
+        fila = self._obtener_seleccion_tabla(
+            self.lista_entorno,
+            "Selecciona una aplicación del entorno"
+        )
+        if fila is None:
+            return
+        
+        entorno = self.combo_entorno.currentText()
+        apps_entorno = self.config_manager.get_env_apps(entorno)
+        app_path = apps_entorno[fila]
+        
+        if not self._validar_ruta_repo(app_path):
+            return
+        
+        try:
+            # Ejecutar la aplicación correctamente según el tipo
+            if app_path.endswith('.desktop'):
+                # Para archivos .desktop, usar gtk-launch o gio launch
+                try:
+                    # Intentar con gtk-launch (más compatible con GNOME)
+                    desktop_name = os.path.basename(app_path)
+                    subprocess.Popen(['gtk-launch', desktop_name], 
+                                   env=dict(os.environ, DISPLAY=':0'))
+                except FileNotFoundError:
+                    try:
+                        # Alternativa: gio launch
+                        subprocess.Popen(['gio', 'launch', app_path],
+                                       env=dict(os.environ, DISPLAY=':0'))
+                    except FileNotFoundError:
+                        # Último recurso: xdg-open
+                        subprocess.Popen(['xdg-open', app_path],
+                                       env=dict(os.environ, DISPLAY=':0'))
+            else:
+                # Para ejecutables directos
+                subprocess.Popen([app_path], env=dict(os.environ, DISPLAY=':0'))
+            
+            self.config_manager.actualizar_stat("total_repos_opened")
+            if "repos_opened_by_env" not in self.config_manager.stats:
+                self.config_manager.stats["repos_opened_by_env"] = {}
+            
+            env_stats = self.config_manager.stats["repos_opened_by_env"]
+            env_stats[entorno] = env_stats.get(entorno, 0) + 1
+            self.config_manager.guardar_stats()
+            
+            nombre = os.path.basename(app_path)
+            logger.info(f"Ejecutando aplicación '{nombre}'")
+            QMessageBox.information(self, "✓ Éxito", f"Ejecutando '{nombre}'")
+        
+        except FileNotFoundError:
+            logger.error(f"Aplicación '{app_path}' no encontrada")
+            QMessageBox.critical(
+                self, 
+                "❌ Error", 
+                f"La aplicación no se encuentra o no se puede ejecutar"
+            )
+        
+        except Exception as e:
+            logger.error(f"Error ejecutando aplicación: {e}", exc_info=True)
+            QMessageBox.critical(self, "❌ Error", f"No se pudo ejecutar:\n{str(e)}")
+    
     def abrir_todos(self):
+        """Abre todos los items del entorno (repos o apps)"""
+        entorno = self.combo_entorno.currentText()
+        
+        if self.config_manager.is_app_environment(entorno):
+            self._abrir_todas_apps()
+        else:
+            self._abrir_todos_repos()
+    
+    def _abrir_todos_repos(self):
         """Abre todos los repos del entorno en el editor"""
         entorno = self.combo_entorno.currentText()
         repos = self.config_manager.get_env_repos(entorno)
@@ -633,7 +906,93 @@ class RepositorioApp(QMainWindow):
             logger.error(f"Error abriendo repositorios: {e}", exc_info=True)
             QMessageBox.critical(self, "❌ Error", f"Error al abrir:\n{str(e)}")
     
+    def _abrir_todas_apps(self):
+        """Ejecuta todas las aplicaciones del entorno"""
+        entorno = self.combo_entorno.currentText()
+        apps = self.config_manager.get_env_apps(entorno)
+        
+        if not apps:
+            QMessageBox.warning(self, "Advertencia", "No hay aplicaciones asignadas a este entorno")
+            return
+        
+        apps_validas = [a for a in apps if os.path.exists(a)]
+        apps_invalidas = len(apps) - len(apps_validas)
+        
+        if not apps_validas:
+            QMessageBox.critical(
+                self, 
+                "Error", 
+                "No hay aplicaciones válidas.\nConsidere reescanear las aplicaciones."
+            )
+            return
+        
+        # Confirmar ejecución masiva
+        respuesta = QMessageBox.question(
+            self,
+            "Confirmar Ejecución",
+            f"¿Ejecutar {len(apps_validas)} aplicación(es)?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        
+        if respuesta != QMessageBox.Yes:
+            return
+        
+        try:
+            ejecutadas = 0
+            for app in apps_validas:
+                try:
+                    if app.endswith('.desktop'):
+                        # Usar gtk-launch para mejor compatibilidad con GNOME
+                        desktop_name = os.path.basename(app)
+                        try:
+                            subprocess.Popen(['gtk-launch', desktop_name],
+                                           env=dict(os.environ, DISPLAY=':0'))
+                        except FileNotFoundError:
+                            try:
+                                subprocess.Popen(['gio', 'launch', app],
+                                               env=dict(os.environ, DISPLAY=':0'))
+                            except FileNotFoundError:
+                                subprocess.Popen(['xdg-open', app],
+                                               env=dict(os.environ, DISPLAY=':0'))
+                    else:
+                        subprocess.Popen([app], env=dict(os.environ, DISPLAY=':0'))
+                    ejecutadas += 1
+                except Exception as e:
+                    logger.warning(f"Error ejecutando {app}: {e}")
+            
+            # Actualizar estadísticas
+            self.config_manager.stats["total_repos_opened"] = \
+                self.config_manager.stats.get("total_repos_opened", 0) + ejecutadas
+            
+            if "repos_opened_by_env" not in self.config_manager.stats:
+                self.config_manager.stats["repos_opened_by_env"] = {}
+            
+            env_stats = self.config_manager.stats["repos_opened_by_env"]
+            env_stats[entorno] = env_stats.get(entorno, 0) + ejecutadas
+            self.config_manager.guardar_stats()
+            
+            mensaje = f"Ejecutadas {ejecutadas} aplicación(es)"
+            if apps_invalidas > 0:
+                mensaje += f"\n\n⚠️ {apps_invalidas} aplicación(es) inválida(s) omitida(s)"
+            
+            logger.info(f"Ejecutando {ejecutadas} apps en {entorno}")
+            QMessageBox.information(self, "✓ Éxito", mensaje)
+        
+        except Exception as e:
+            logger.error(f"Error ejecutando aplicaciones: {e}", exc_info=True)
+            QMessageBox.critical(self, "❌ Error", f"Error al ejecutar:\n{str(e)}")
+    
     def eliminar_repo(self):
+        """Elimina el item seleccionado del entorno (repo o app)"""
+        entorno = self.combo_entorno.currentText()
+        
+        if self.config_manager.is_app_environment(entorno):
+            self._eliminar_app()
+        else:
+            self._eliminar_repo()
+    
+    def _eliminar_repo(self):
         """Elimina el repo seleccionado del entorno"""
         fila = self._obtener_seleccion_tabla(
             self.lista_entorno,
@@ -661,7 +1020,45 @@ class RepositorioApp(QMainWindow):
                 self.config_manager.actualizar_stat("repos_removed")
                 
                 logger.info(f"Repositorio '{nombre}' eliminado de {entorno}")
-                QMessageBox.information(self, "✓ Éxito", f"'{nombre}' eliminado de {entorno}")
+    
+    def _eliminar_app(self):
+        """Elimina la app seleccionada del entorno"""
+        fila = self._obtener_seleccion_tabla(
+            self.lista_entorno,
+            "Selecciona una aplicación para eliminar"
+        )
+        if fila is None:
+            return
+        
+        entorno = self.combo_entorno.currentText()
+        apps_entorno = self.config_manager.get_env_apps(entorno)
+        app_path = apps_entorno[fila]
+        nombre = os.path.basename(app_path)
+        
+        # Limpiar nombre para mostrar
+        if nombre.endswith('.exe'):
+            nombre_display = nombre[:-4]
+        elif nombre.endswith('.app'):
+            nombre_display = nombre[:-4]
+        elif nombre.endswith('.desktop'):
+            nombre_display = nombre[:-8]
+        else:
+            nombre_display = nombre
+        
+        respuesta = QMessageBox.question(
+            self,
+            "Confirmar Eliminación",
+            f"¿Eliminar '{nombre_display}' del entorno '{entorno}'?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        
+        if respuesta == QMessageBox.Yes:
+            if self.config_manager.remove_app_from_env(entorno, app_path):
+                self.actualizar_display()
+                self.config_manager.actualizar_stat("repos_removed")  # Misma estadística
+                
+                logger.info(f"Aplicación '{nombre}' eliminada de {entorno}")
     
     def mostrar_estadisticas(self):
         """Muestra el diálogo de estadísticas"""

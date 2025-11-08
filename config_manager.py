@@ -94,10 +94,22 @@ class ConfigManager:
         """Obtiene los repos de un entorno específico"""
         return self.config.get(env_name, {}).get("repos", [])
     
+    def get_env_apps(self, env_name):
+        """Obtiene las apps de un entorno específico"""
+        return self.config.get(env_name, {}).get("apps", [])
+    
+    def get_env_items(self, env_name):
+        """Obtiene todos los items de un entorno (repos o apps)"""
+        env_data = self.config.get(env_name, {})
+        return env_data.get("repos", []) + env_data.get("apps", [])
+    
     def add_repo_to_env(self, env_name, repo_path):
         """Agrega un repo a un entorno"""
         if env_name not in self.config:
             self.config[env_name] = {"repos": []}
+        
+        if "repos" not in self.config[env_name]:
+            self.config[env_name]["repos"] = []
         
         if repo_path not in self.config[env_name]["repos"]:
             self.config[env_name]["repos"].append(repo_path)
@@ -105,13 +117,39 @@ class ConfigManager:
             return True
         return False
     
+    def add_app_to_env(self, env_name, app_path):
+        """Agrega una app/ejecutable a un entorno"""
+        if env_name not in self.config:
+            self.config[env_name] = {"apps": []}
+        
+        if "apps" not in self.config[env_name]:
+            self.config[env_name]["apps"] = []
+        
+        if app_path not in self.config[env_name]["apps"]:
+            self.config[env_name]["apps"].append(app_path)
+            self.guardar_config()
+            return True
+        return False
+    
     def remove_repo_from_env(self, env_name, repo_path):
         """Elimina un repo de un entorno"""
-        if env_name in self.config and repo_path in self.config[env_name]["repos"]:
+        if env_name in self.config and "repos" in self.config[env_name] and repo_path in self.config[env_name]["repos"]:
             self.config[env_name]["repos"].remove(repo_path)
             self.guardar_config()
             return True
         return False
+    
+    def remove_app_from_env(self, env_name, app_path):
+        """Elimina una app de un entorno"""
+        if env_name in self.config and "apps" in self.config[env_name] and app_path in self.config[env_name]["apps"]:
+            self.config[env_name]["apps"].remove(app_path)
+            self.guardar_config()
+            return True
+        return False
+    
+    def is_app_environment(self, env_name):
+        """Verifica si un entorno es de aplicaciones"""
+        return env_name == "oficina" or "apps" in self.config.get(env_name, {})
     
     def get_environments(self):
         """Obtiene la lista de entornos disponibles"""

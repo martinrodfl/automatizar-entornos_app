@@ -25,7 +25,8 @@ DEFAULT_CONFIG = {
     },
     "developer": {"repos": []},
     "produccion": {"repos": []},
-    "testing": {"repos": []}
+    "testing": {"repos": []},
+    "oficina": {"apps": []}
 }
 
 DEFAULT_STATS = {
