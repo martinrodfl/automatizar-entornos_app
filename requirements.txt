@@ -1,0 +1,17 @@
+# Automatizador de Entornos - Dependencias
+# Instalación: pip install -r requirements.txt
+
+# Framework de interfaz gráfica
+PySide6>=6.5.0
+
+# Monitoreo de archivos para hot reload
+watchdog>=3.0.0
+
+# Logging y utilidades del sistema (incluidas en Python estándar)
+# - os
+# - json
+# - subprocess
+# - logging
+# - datetime
+# - pathlib
+# - time
